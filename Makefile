@@ -3,6 +3,7 @@ BRAND_OUTPUT ?= out/brand/brand-kit.zip
 ASSET_OUTPUT ?= build/asset-review
 
 .PHONY: check-governance check-inventory check-links check-links-external check-provenance-register check-provenance test check build-tokens check-tokens check-tokens-tailwind build-accessibility check-accessibility check-accessibility-browser
+.PHONY: check-token-outputs check-contrast-report check-guideline-sources
 .PHONY: build-assets check-assets check-package package-brand package-brand-review check-consumers-local check-consumers check-consumers-browser check-brand-release check-guidelines check-accessibility-browser-regressions
 
 check-inventory:
@@ -36,9 +37,11 @@ build-tokens:
 
 # Offline: schema/type/unit/alias/mapping validation, two identical builds, drift against committed outputs,
 # CSS/JSON parity, then the token unit tests (invalid-fixture cases). Needs no npm.
-check-tokens:
-	$(PYTHON) -I tools/build_tokens.py check
+check-tokens: check-token-outputs
 	$(PYTHON) -m unittest tools/tests/test_tokens.py
+
+check-token-outputs:
+	$(PYTHON) -I tools/build_tokens.py check
 
 # Real Tailwind build with the pinned dev dependency (npm ci from the lockfile; needs network and Node >= 18).
 check-tokens-tailwind: check-tokens
@@ -49,9 +52,11 @@ build-accessibility:
 	$(PYTHON) -I tools/check_accessibility.py build
 
 # Computed contrast and local negative cases, not a browser or accountable approval.
-check-accessibility: check-tokens
-	$(PYTHON) -I tools/check_accessibility.py check
+check-accessibility: check-tokens check-contrast-report
 	$(PYTHON) -m unittest tools.tests.test_accessibility
+
+check-contrast-report: check-token-outputs
+	$(PYTHON) -I tools/check_accessibility.py check
 
 # Requires the pinned local dev dependency/browser; never fetches a font/provider.
 check-accessibility-browser: check-accessibility check-accessibility-browser-regressions
@@ -90,8 +95,10 @@ check-consumers-browser:
 check-brand-release:
 	$(PYTHON) -I tools/check_brand_release.py
 
-check-guidelines:
-	$(PYTHON) -I tools/check_guidelines.py
+check-guidelines: check-guideline-sources
 	$(PYTHON) -m unittest tools.tests.test_guidelines
 
-check: check-inventory check-links check-governance check-provenance-register check-tokens check-accessibility check-guidelines test
+check-guideline-sources:
+	$(PYTHON) -I tools/check_guidelines.py
+
+check: check-inventory check-links check-governance check-provenance-register check-contrast-report check-guideline-sources test
