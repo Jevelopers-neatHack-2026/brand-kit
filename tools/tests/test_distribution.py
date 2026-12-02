@@ -479,9 +479,8 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(result["status"], "skipped")
         self.assertTrue(result["required"])
 
-    def test_gate_binds_approved_subset_to_actual_package_output(self):
-        # Real archive and receipt validation; leaf command execution is isolated.
-        # These receipt shapes are synthetic, never owner or release evidence.
+    def test_gate_binds_decision_to_package_bytes_and_command_result(self):
+        # Use real archive validation and synthetic receipts, with isolated leaf commands.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "source"
             shutil.copytree(self.root, root)
@@ -489,23 +488,42 @@ class DistributionTests(unittest.TestCase):
             _, proposal = dist.build_bytes(root, "review")
             self.assertNotEqual(manifest["files_digest"], proposal["files_digest"])
 
-            def synthetic_collect(root, target, output, number, timeout):
-                if target == "package-brand":
-                    dist.write_new(output / "approved-brand.zip", data)
-                return {"target": target, "result": "pass", "required": True, "exit_code": 0}
+            for case, packaged, exit_code, blocker in (
+                ("matching", data, 0, None),
+                ("missing", None, 0, "package-brand did not create a regular approved archive"),
+                ("tampered", data + b"tampered", 0,
+                 "package-brand archive differs from the reproducible approved candidate"),
+                ("failed_command", data, 1, "package-brand: required command did not pass"),
+            ):
+                with self.subTest(case=case):
+                    def synthetic_collect(root, target, output, number, timeout):
+                        code = 0
+                        if target == "package-brand":
+                            code = exit_code
+                            if packaged is not None:
+                                dist.write_new(output / "approved-brand.zip", packaged)
+                        return {"target": target, "result": "fail" if code else "pass",
+                                "required": True, "exit_code": code}
 
-            output = Path(tmp) / "run"
-            with patch.object(release, "collect_check", side_effect=synthetic_collect):
-                report = release.gate(root, output)
-            self.assertEqual(report["result"], "recorded_checks_pass", report["blockers"])
-            self.assertEqual(report["artifact"]["kind"], "approved_subset")
-            self.assertEqual(report["artifact"]["files_digest"], manifest["files_digest"])
-            self.assertEqual(report["artifact"]["archive_sha256"], dist.digest(data))
-            self.assertEqual(report["artifact"]["path"], "approved-brand.zip")
-            self.assertTrue(report["artifact"]["from_package_brand"])
-            self.assertEqual((output / "approved-brand.zip").read_bytes(), data)
-            self.assertFalse((output / "review-brand.zip").exists())
-            self.assertFalse(report["release_approved"])
+                    output = Path(tmp) / case
+                    with patch.object(release, "collect_check", side_effect=synthetic_collect):
+                        report = release.gate(root, output)
+                    self.assertEqual(json.loads((output / "report.json").read_text()), report)
+                    self.assertEqual(report["blockers"], [] if blocker is None else [blocker])
+                    self.assertEqual(report["result"], "recorded_checks_pass" if blocker is None else "blocked")
+                    self.assertFalse(report["release_approved"])
+                    self.assertFalse((output / "review-brand.zip").exists())
+                    if packaged is not None:
+                        self.assertEqual((output / "approved-brand.zip").read_bytes(), packaged)
+                    if packaged != data:
+                        self.assertIsNone(report["artifact"])
+                        continue
+                    artifact = report["artifact"]
+                    self.assertEqual(artifact["kind"], "approved_subset")
+                    self.assertEqual(artifact["files_digest"], manifest["files_digest"])
+                    self.assertEqual(artifact["archive_sha256"], dist.digest(data))
+                    self.assertEqual(artifact["path"], "approved-brand.zip")
+                    self.assertTrue(artifact["from_package_brand"])
 
     def test_gate_stale_consumer_receipt_does_not_approve_subset(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -528,35 +546,6 @@ class DistributionTests(unittest.TestCase):
                 report = release.gate(root, Path(tmp) / "run")
             self.assertEqual(report["result"], "blocked")
             self.assertIn("getticketstub.com: acknowledgment does not bind this exact export", report["blockers"])
-
-    def test_gate_requires_matching_package_bytes_and_successful_command(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "source"
-            shutil.copytree(self.root, root)
-            data, _ = approved_gate_shape_fixture(root)
-            for case in ("missing", "tampered", "failed_command"):
-                with self.subTest(case=case):
-                    def synthetic_collect(root, target, output, number, timeout):
-                        result = "pass"
-                        if target == "package-brand":
-                            if case != "missing":
-                                dist.write_new(output / "approved-brand.zip", data + b"tampered" if case == "tampered" else data)
-                            if case == "failed_command":
-                                result = "fail"
-                        return {"target": target, "result": result, "required": True,
-                                "exit_code": 0 if result == "pass" else 1}
-
-                    output = Path(tmp) / case
-                    with patch.object(release, "collect_check", side_effect=synthetic_collect):
-                        report = release.gate(root, output)
-                    self.assertEqual(report["result"], "blocked")
-                    self.assertTrue(any("package-brand" in blocker for blocker in report["blockers"]))
-                    if case == "failed_command":
-                        self.assertTrue(report["artifact"]["from_package_brand"])
-                    else:
-                        self.assertIsNone(report["artifact"])
-                    if case == "tampered":
-                        self.assertEqual((output / "approved-brand.zip").read_bytes(), data + b"tampered")
 
     def test_gate_review_archive_is_diagnostic_when_approval_is_absent(self):
         def synthetic_collect(root, target, output, number, timeout):
