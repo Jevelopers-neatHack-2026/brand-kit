@@ -65,7 +65,10 @@ def read_text(root: Path, rel: str) -> str:
     p = root / rel
     if not p.is_file():
         raise TokenError(f"missing required input: {rel}")
-    return p.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    try:
+        return p.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError as exc:
+        raise TokenError(f"{rel}: expected UTF-8 text") from exc
 
 
 def load_json(root: Path, rel: str):
@@ -329,8 +332,7 @@ def check_mapping(m: Model):
         errors.append(f"{MAPPING}: profile must be {profile['profile']}@{profile['version']}")
     entries = mapping.get("tokens")
     if not isinstance(entries, dict):
-        errors.append(f"{MAPPING}: 'tokens' must be an object")
-        return
+        raise TokenError(f"{MAPPING}: 'tokens' must be an object")
     for p in leaves:
         if p not in entries:
             errors.append(f"{p}: no mapping entry; add css (and optional tailwind) or a source_only rationale to {MAPPING}")
@@ -342,8 +344,7 @@ def check_mapping(m: Model):
     tw_owner: dict = {}
     for p, e in entries.items():
         if not isinstance(e, dict):
-            errors.append(f"{MAPPING}: entry '{p}' must be an object")
-            continue
+            raise TokenError(f"{MAPPING}: entry '{p}' must be an object")
         unknown = set(e) - {"css", "tailwind", "source_only"}
         if unknown:
             errors.append(f"{MAPPING}: entry '{p}' has unknown keys {sorted(unknown)}")
