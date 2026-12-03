@@ -155,16 +155,17 @@ class LinkTests(Fixture):
         self.assertTrue(any("missing required input: docs/source-of-truth.md" in e
                             for e in check_links.check(self.tmp)[0]))
 
-    def test_reference_definition_broken_target(self):
-        (self.tmp / "README.md").write_text("[x][a]\n\n[a]: docs/nope.md\n")
-        self.assertTrue(any("broken local link 'docs/nope.md'" in e for e in check_links.check(self.tmp)[0]))
-
-    def test_reference_image_and_angle_target_and_anchor(self):
-        (self.tmp / "README.md").write_text("![i][img] [c][] [s]\n\n[img]: <gone.png> \"t\"\n[C]: SPEC.md#nothing\n[s]: SPEC.md#colour\n")
+    def test_bad_reference_destinations_are_reported(self):
+        (self.tmp / "README.md").write_text(
+            '[x][a] ![img] [c][] [s]\n\n[a]: docs/nope.md\n'
+            '[img]: <gone.png> "t"\n[C]: SPEC.md#nothing\n[s]: SPEC.md#colour\n'
+        )
         errors = check_links.check(self.tmp)[0]
-        self.assertTrue(any("gone.png" in e for e in errors))
-        self.assertTrue(any("missing anchor '#nothing'" in e for e in errors))
-        self.assertEqual(len(errors), 2)
+        self.assertCountEqual(errors, [
+            "README.md: broken local link 'docs/nope.md'",
+            "README.md: broken local link 'gone.png'",
+            "README.md: missing anchor '#nothing' in SPEC.md",
+        ])
 
     def test_reference_undefined_label(self):
         (self.tmp / "README.md").write_text("[x][missing] [y][]\n")
@@ -176,38 +177,19 @@ class LinkTests(Fixture):
         (self.tmp / "README.md").write_text("[x][a]\n\n[a]: \n")
         self.assertTrue(any("empty target" in e for e in check_links.check(self.tmp)[0]))
 
-    def test_valid_reference_passes_and_external_listed(self):
-        (self.tmp / "README.md").write_text("[x][a] [y][B]\n\n[a]: SPEC.md#colour\n[b]: https://example.invalid/\n")
+    def test_valid_references_resolve_and_external_links_are_listed(self):
+        (self.tmp / "README.md").write_text(
+            "[x][a] [y][B] [spec][] [ext]\n\n[a]: SPEC.md#colour\n"
+            "[b]: https://example.invalid/\n> [spec]: SPEC.md#colour\n"
+            "[ext]: https://example.invalid/x\n"
+        )
         errors, ext, ok = check_links.check(self.tmp)
         self.assertEqual(errors, [])
-        self.assertEqual(ext, {"https://example.invalid/"})
-
-    def test_shortcut_reference_broken_destination(self):
-        (self.tmp / "README.md").write_text("see [gone] and ![pic]\n\n[gone]: docs/nope.md\n[pic]: nope.png\n")
-        errors = check_links.check(self.tmp)[0]
-        self.assertTrue(any("docs/nope.md" in e for e in errors))
-        self.assertTrue(any("nope.png" in e for e in errors))
-
-    def test_shortcut_reference_broken_anchor(self):
-        (self.tmp / "README.md").write_text("see [spec]\n\n[Spec]: SPEC.md#nothing\n")
-        self.assertTrue(any("missing anchor '#nothing'" in e for e in check_links.check(self.tmp)[0]))
-
-    def test_shortcut_reference_external_listed_not_verified(self):
-        (self.tmp / "README.md").write_text("see [ext]\n\n[ext]: https://example.invalid/x\n")
-        errors, ext, _ = check_links.check(self.tmp)
-        self.assertEqual(errors, [])
-        self.assertEqual(ext, {"https://example.invalid/x"})
-
-    def test_valid_shortcut_reference_passes(self):
-        (self.tmp / "README.md").write_text("see [spec] and\n\n> [spec]: SPEC.md#colour\n")
-        self.assertEqual(check_links.check(self.tmp)[0], [])
+        self.assertEqual(ext, {"https://example.invalid/", "https://example.invalid/x"})
+        self.assertEqual(ok, 2)
 
     def test_unmatched_plain_brackets_are_text(self):
         (self.tmp / "README.md").write_text("- [ ] todo [x] done [note] and [a, b] array\n")
-        self.assertEqual(check_links.check(self.tmp)[0], [])
-
-    def test_reference_in_code_fence_ignored(self):
-        (self.tmp / "README.md").write_text("```\n[x][nope]\n[a]: gone.md\n```\n")
         self.assertEqual(check_links.check(self.tmp)[0], [])
 
     def test_valid_links_pass(self):
@@ -259,7 +241,9 @@ class LinkTests(Fixture):
         self.assertEqual(ext, {"https://example.invalid/a", "https://example.invalid/brand%20mark.svg"})
 
     def test_code_blocks_ignored(self):
-        (self.tmp / "README.md").write_text("```\n[x](nope.md)\n```\n`[y](nope2.md)`\n")
+        (self.tmp / "README.md").write_text(
+            "```\n[x](nope.md)\n[x][nope]\n[a]: gone.md\n```\n`[y](nope2.md)`\n"
+        )
         self.assertEqual(check_links.check(self.tmp)[0], [])
 
 
