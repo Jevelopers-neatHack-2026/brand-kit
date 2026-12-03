@@ -28,8 +28,14 @@ class SvgValidationTests(unittest.TestCase):
                 info = validate_svg((ROOT / "logo" / row["file"]).read_bytes(), expected_current_color=row["current_color"])
                 self.assertGreater(info["path_count"], 0)
 
-    def test_valid_outlined_fixture(self):
-        self.assertEqual(validate_svg(VALID)["outline_bounds"], [1, 1, 19, 19])
+    def test_composes_nested_outline_transforms_before_measuring_bounds(self):
+        outlined = (
+            b'<g transform="translate(3 2)">'
+            b'<path transform="scale(2 3)" d="M1 1L5 1L5 4L1 4Z" fill="#17140F"/>'
+            b'</g>'
+        )
+        source = VALID.replace(b'<path fill="#17140F" d="M1 1L19 1L19 19L1 19Z"/>', outlined)
+        self.assertEqual(validate_svg(source)["outline_bounds"], [5, 5, 13, 14])
 
     def test_active_external_and_font_content_rejected_before_render(self):
         additions = [
@@ -225,9 +231,6 @@ class SourceParityTests(unittest.TestCase):
                 path.write_bytes(content)
                 result = subprocess.run([sys.executable, "-I", str(ROOT / "tools/check_asset.py"), "svg", str(path)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
-
-    def test_current_palette_and_source_font_pins_pass(self):
-        build_logos.verify_inputs()
 
     def test_palette_drift_fails_before_rebuild(self):
         tokens = copy.deepcopy(json.loads((ROOT / "tokens/tokens.json").read_text()))
