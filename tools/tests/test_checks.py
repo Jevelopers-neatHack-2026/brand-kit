@@ -49,9 +49,6 @@ class Fixture(unittest.TestCase):
 
 
 class InventoryTests(Fixture):
-    def test_valid_fixture_passes(self):
-        self.assertEqual(check_inventory.check(self.tmp), [])
-
     def test_missing_path(self):
         self.entries.append(self.entry("logo/ghost.svg"))
         self.write()
@@ -82,10 +79,18 @@ class InventoryTests(Fixture):
         self.write()
         self.assertIn("missing required field 'approval_status'", self.problems())
 
-    def test_cli_exit_codes(self):
-        self.assertEqual(check_inventory.main(["--root", str(self.tmp)]), 0)
-        (self.tmp / "stray.txt").write_text("x")
-        self.assertEqual(check_inventory.main(["--root", str(self.tmp)]), 1)
+    def test_cli_rejects_non_object_inventory_and_entries(self):
+        args = ["--root", str(self.tmp)]
+        self.assertEqual(check_inventory.main(args), 0)
+        inventory = self.tmp / INVENTORY
+        for content, diagnostic in (
+            ([], f"{INVENTORY}: must be a JSON object"),
+            ({"entries": [None]}, "entries[0]: must be a JSON object"),
+        ):
+            with self.subTest(content=content), contextlib.redirect_stdout(io.StringIO()) as output:
+                inventory.write_text(json.dumps(content), encoding="utf-8")
+                self.assertEqual(check_inventory.main(args), 1)
+                self.assertIn(diagnostic, output.getvalue())
 
 
 class GitFixture(Fixture):

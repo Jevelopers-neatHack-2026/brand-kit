@@ -28,9 +28,15 @@ def check(root: Path, include_untracked: bool = False) -> list[str]:
         inv = json.loads(inv_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         return [f"{INVENTORY}: invalid JSON: {exc}"]
+    if not isinstance(inv, dict):
+        return [f"{INVENTORY}: must be a JSON object"]
     entries = inv.get("entries")
     if not isinstance(entries, list) or not entries:
         return [f"{INVENTORY}: 'entries' must be a non-empty list"]
+    invalid_entries = [f"entries[{i}]: must be a JSON object" for i, entry in enumerate(entries)
+                       if not isinstance(entry, dict)]
+    if invalid_entries:
+        return invalid_entries
     enums = inv.get("enums", {})
 
     ids: set[str] = set()
