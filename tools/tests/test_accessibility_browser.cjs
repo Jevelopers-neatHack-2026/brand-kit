@@ -52,6 +52,12 @@ try {
   const baselineHtml = fs.readFileSync(document, 'utf8');
   const action = '<button type="button" class="cta" id="sample-action">Show sample confirmation</button>';
   if (!baselineHtml.includes(action)) throw new Error('Synthetic clipping fixture target is missing');
+  const sameStart = '2000-01-01T00:00:00.000Z';
+  const clock = path.join(output, 'same-start.cjs');
+  // Give each runner the same wall-clock timestamp while leaving elapsed timers native.
+  fs.writeFileSync(clock, 'globalThis.Date = new Proxy(Date, { construct(target, args, newTarget) {' +
+    ' return Reflect.construct(target, args.length ? args : [' + JSON.stringify(sameStart) + '], newTarget);' +
+    ' } });\n');
   const mutator = path.join(output, 'mutate-after-snapshot.cjs');
   // Trigger drift after the real runner has captured its inputs and starts its
   // loopback server. This controlled test hook changes no production code and
@@ -83,6 +89,7 @@ try {
     { name: 'source-drift-during-run', css: '', mutateDuringRun: true,
       expectedExit: 1, expectedOutcome: 'error', expectedReason: 'source inputs changed during browser verification' },
   ];
+  const evidencePaths = new Set();
   for (const scenario of cases) {
     fs.writeFileSync(stylesheet, baselineCss + '\n/* Synthetic regression: ' + scenario.name + ' */\n' + scenario.css + '\n');
     let scenarioHtml = scenario.clipFocus ? baselineHtml.replace(action,
@@ -90,7 +97,8 @@ try {
     if (scenario.textOverflow) scenarioHtml = scenarioHtml.replace('<div class="controls">',
       '<div class="text-extent"><h3>Sample text</h3></div><div class="controls">');
     fs.writeFileSync(document, scenarioHtml);
-    const command = [...(scenario.mutateDuringRun ? ['--require', mutator] : []), 'tools/check_accessibility_browser.cjs'];
+    const command = ['--require', clock, ...(scenario.mutateDuringRun ? ['--require', mutator] : []),
+      'tools/check_accessibility_browser.cjs'];
     const processResult = spawnSync(process.execPath, command, {
       cwd: fixtureRoot, env: process.env, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024,
     });
@@ -100,6 +108,8 @@ try {
       const summary = JSON.parse(processResult.stdout.trim().split('\n').at(-1));
       const evidencePath = path.resolve(fixtureRoot, summary.report);
       if (!evidencePath.startsWith(fixtureRoot + path.sep)) throw new Error('Report path escaped fixture');
+      row.evidence_path_reused = evidencePaths.has(evidencePath);
+      evidencePaths.add(evidencePath);
       const bytes = fs.readFileSync(evidencePath);
       const evidence = JSON.parse(bytes);
       row.browser_report = path.relative(output, evidencePath);
@@ -109,6 +119,7 @@ try {
       row.source_unchanged = evidence.source_unchanged ?? null;
       row.changed_inputs = evidence.changed_inputs || [];
       const expected = !processResult.error && processResult.status === scenario.expectedExit &&
+        evidence.started_at === sameStart && !row.evidence_path_reused &&
         evidence.outcome === scenario.expectedOutcome && evidence.release_eligible === false &&
         (scenario.expectedReason ? evidence.error?.includes(scenario.expectedReason) :
           evidence.cases.length === 4 && evidence.source_unchanged === true) &&

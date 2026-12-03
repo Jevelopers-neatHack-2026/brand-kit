@@ -10,8 +10,8 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const outputRoot = path.join(root, 'out', 'brand', 'accessibility-browser');
 const started = new Date().toISOString();
-const output = path.join(outputRoot, started.replace(/[:.]/g, '-'));
-fs.mkdirSync(output, { recursive: true });
+fs.mkdirSync(outputRoot, { recursive: true });
+const output = fs.mkdtempSync(path.join(outputRoot, started.replace(/[:.]/g, '-') + '-'));
 const hash = (p) => crypto.createHash('sha256').update(fs.readFileSync(path.join(root, p))).digest('hex');
 const sources = ['tokens/tokens.css', 'tokens/tokens.json', 'tokens/profile.json', 'tokens/mapping.json',
   'tools/accessibility-fixture/index.html', 'tools/accessibility-fixture/fixture.css',
