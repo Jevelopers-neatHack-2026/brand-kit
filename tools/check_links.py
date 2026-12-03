@@ -21,10 +21,10 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inventory_lib import ROOT, list_files  # noqa: E402
 
-MD_LINK = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+MD_LINK = re.compile(r'!?\[[^\]]*\]\(\s*(?:<([^<>\r\n]+)>|([^)\s<>]+))(?:\s+"[^"]*")?\s*\)')
 REF_DEF = re.compile(r"^(?: {0,3}>)* {0,3}\[([^\]]+)\]:[ \t]*(<[^>\n]*>|\S*)", re.M)
 REF_USE = re.compile(r"!?\[((?:[^\[\]\\]|\\.)*)\]\[([^\]]*)\]")
-HTML_ATTR = re.compile(r"""\b(?:src|href|srcset)\s*=\s*["']([^"']+)["']""", re.I)
+HTML_ATTR = re.compile(r"""\b(src|href|srcset)\s*=\s*["']([^"']+)["']""", re.I)
 CSS_URL = re.compile(r"""url\(\s*["']?([^"')]+)["']?\s*\)""", re.I)
 FENCE = re.compile(r"^(```|~~~).*?^\1", re.S | re.M)
 INLINE_CODE = re.compile(r"`[^`\n]*`")
@@ -53,13 +53,27 @@ def norm_label(label: str) -> str:
     return re.sub(r"\s+", " ", label.strip()).lower()
 
 
+def html_links(text: str) -> list[str]:
+    links = []
+    for attribute, value in HTML_ATTR.findall(text):
+        if attribute.lower() != "srcset":
+            links.append(value)
+            continue
+        candidates = value.split(",") if " " in value.strip() else [value]
+        for candidate in candidates:
+            fields = candidate.split(maxsplit=1)
+            if fields:
+                links.append(fields[0])
+    return links
+
+
 def extract(path: Path) -> tuple[list[str], list[str]]:
     """Return (link targets, problems found while parsing, e.g. undefined or empty reference definitions)."""
     text = path.read_text(encoding="utf-8")
     problems: list[str] = []
     if path.suffix == ".md":
         text = INLINE_CODE.sub("", FENCE.sub("", text))
-        links = MD_LINK.findall(text) + HTML_ATTR.findall(text)
+        links = [angle or plain for angle, plain in MD_LINK.findall(text)] + html_links(text)
         defs: dict[str, str] = {}
         for m in REF_DEF.finditer(text):
             label, target = norm_label(m.group(1)), m.group(2)
@@ -80,8 +94,8 @@ def extract(path: Path) -> tuple[list[str], list[str]]:
         # above whether or not it is used, so a shortcut to a broken destination, anchor or external URL is
         # covered, and an unmatched `[text]` is ordinary text, never an error.
     else:
-        links = HTML_ATTR.findall(text) + CSS_URL.findall(text)
-    return [u for part in links for u in (part.split(",") if "," in part and " " in part.strip() else [part])], problems
+        links = html_links(text) + CSS_URL.findall(text)
+    return links, problems
 
 
 REQUIRED_INPUTS = ("README.md", "docs/source-of-truth.md")
@@ -105,11 +119,11 @@ def check(root: Path, include_untracked: bool = False) -> tuple[list[str], set[s
         urls, problems = extract(src)
         errors.extend(f"{rel}: {p}" for p in problems)
         for raw in urls:
-            url = raw.strip().split(" ")[0]
+            url = raw.strip()
             if not url or url.startswith(("mailto:", "data:", "javascript:")):
                 continue
             if url.startswith(("http://", "https://", "//")):
-                external.add(url)
+                external.add(url.replace(" ", "%20"))
                 continue
             parts = urlsplit(url)
             target = src if not parts.path else (src.parent / unquote(parts.path)).resolve()
