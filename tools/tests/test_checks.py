@@ -206,6 +206,10 @@ class LinkTests(Fixture):
         self.assertEqual(check_links.check(self.tmp)[0], [])
 
     def test_valid_links_pass(self):
+        with (self.tmp / "SPEC.md").open("a", encoding="utf-8") as document:
+            document.write("\n## Café\n")
+        with (self.tmp / "README.md").open("a", encoding="utf-8") as document:
+            document.write("\n[Section with an accent](SPEC.md#caf%C3%A9)\n")
         errors, ext, ok = check_links.check(self.tmp)
         self.assertEqual(errors, [])
 

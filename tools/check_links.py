@@ -122,7 +122,7 @@ def check(root: Path, include_untracked: bool = False) -> tuple[list[str], set[s
                 errors.append(f"{rel}: broken local link '{url}'")
                 continue
             if parts.fragment and target.suffix == ".md" and target.is_file():
-                if parts.fragment.lower() not in anchors(target):
+                if unquote(parts.fragment).lower() not in anchors(target):
                     errors.append(f"{rel}: missing anchor '#{parts.fragment}' in {target.relative_to(root.resolve())}")
                     continue
             local_ok += 1
