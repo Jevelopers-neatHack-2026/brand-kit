@@ -120,12 +120,6 @@ class RegisterTests(Fixture):
         self.assertIn("duplicate JSON key", output)
         self.assertNotIn(key, output)
 
-    def test_valid_register_passes(self):
-        self.assertEqual(self.structural(), "")
-
-    def test_unknowns_are_honest_and_pass(self):
-        self.assertEqual(self.structural(), "")  # reference + font records are all UNKNOWN
-
     def test_missing_hash_field(self):
         del self.reg["records"][0]["sha256"]
         self.write()
@@ -532,9 +526,6 @@ class UseMembershipTests(Fixture):
             self.write()
             self.assertIn("not among the register's permitted_uses", self.production())
 
-    def test_exact_use_passes(self):
-        self.assertEqual(self.production(), "")
-
 
 class ScopeAndCoreTests(Fixture):
     def test_narrowed_scope_is_rejected(self):
@@ -595,17 +586,19 @@ class ScopeAndCoreTests(Fixture):
 
 
 class LicenceNoticeTests(Fixture):
-    def test_notice_accompanies_eligible_asset_without_relabelling(self):
-        self.assertEqual(self.reg["records"][1]["classification"], "licence-notice")
+    def test_asset_and_its_notice_must_be_allowlisted_together(self):
+        asset, notice = self.al["entries"]
         self.assertEqual(self.production(), "")
 
-    def test_asset_without_its_notice_in_allowlist_fails(self):
-        self.al["entries"] = [self.entry("logo/mark.svg")]
+        self.al["entries"] = [asset]
         self.write()
         self.assertIn("required notice 'logo/notice.txt' is not in the allowlist", self.production())
 
-    def test_notice_without_its_asset_fails(self):
-        self.al["entries"] = [self.entry("logo/notice.txt")]
+        unrelated = "logo/other.svg"
+        (self.tmp / unrelated).write_bytes(self.FILES[asset["path"]])
+        record = self.rec(asset["path"], "first-party-canonical", "candidate", approved=True)
+        self.reg["records"].append({**record, "path": unrelated})
+        self.al["entries"] = [notice, {**asset, "path": unrelated}]
         self.write()
         self.assertIn("no allowlisted eligible non-font asset", self.production())
 
