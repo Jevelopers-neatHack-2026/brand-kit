@@ -329,11 +329,27 @@ class InvalidSourceTests(Base):
         self.assertEqual(r.returncode, 1)
         self.assertIn("duplicate JSON key 'ink'", r.stdout)
 
-    def test_invalid_json(self):
-        (self.tmp / "tokens/tokens.json").write_text("{ nope")
-        r = self.run_cli("validate")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("invalid JSON", r.stdout)
+    def test_unreadable_token_inputs_have_actionable_diagnostics(self):
+        mapping = json.loads((self.tmp / T.MAPPING).read_bytes())
+        mapping["tokens"]["semantic.night.bg"] = None
+        cases = (
+            (T.TOKENS, b"{ nope", "invalid JSON"),
+            (T.TOKENS, b"\xff", "expected UTF-8 text"),
+            (T.MAPPING, b'{"tokens": null}', "'tokens' must be an object"),
+            (T.MAPPING, json.dumps(mapping).encode("utf-8"), "entry 'semantic.night.bg' must be an object"),
+        )
+        for rel, content, diagnostic in cases:
+            path = self.tmp / rel
+            original = path.read_bytes()
+            with self.subTest(input=rel, diagnostic=diagnostic):
+                try:
+                    path.write_bytes(content)
+                    result = self.run_cli("validate")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"FAIL {rel}: {diagnostic}", result.stdout)
+                    self.assertEqual(result.stderr, "")
+                finally:
+                    path.write_bytes(original)
 
     def test_missing_required_input_is_error(self):
         (self.tmp / "tokens/mapping.json").unlink()
@@ -404,11 +420,6 @@ class MappingAndRuleTests(Base):
 
 
 class DriftTests(Base):
-    def test_clean_copy_passes(self):
-        self.assertEqual(self.problems(), "")
-        r = self.run_cli("check")
-        self.assertEqual(r.returncode, 0, r.stdout)
-
     def test_hand_edited_css_value(self):
         p = self.tmp / "tokens/tokens.css"
         p.write_text(p.read_text().replace("--ts-orange: #E4572E", "--ts-orange: #FF0000"))
@@ -428,7 +439,9 @@ class DriftTests(Base):
         self.edit("tokens/tokens.json", lambda d: d["color"]["orange"].update({"$value": "#E4572F"}))
         self.assertIn("drift: tokens/tokens.css", self.problems())
         self.rebuild()
-        self.assertEqual(self.problems(), "")
+        result = self.run_cli("check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("check-tokens: OK", result.stdout)
 
     def test_deleted_generated_file(self):
         (self.tmp / "tokens/token-matrix.md").unlink()
