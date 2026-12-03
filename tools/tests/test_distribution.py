@@ -376,25 +376,10 @@ class DistributionTests(unittest.TestCase):
             with self.assertRaises(dist.DistributionError):
                 dist.write_new(alias, b"overwrite")
 
-    def test_css_plain_import_and_network_negative(self):
+    def test_extracted_consumer_imports_require_local_css_and_logo(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp)
-            for path, content in self.blobs.items():
-                target = fixture / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
-            for name in ("plain.html", "plain.css"):
-                source_name = name + ".in" if name.endswith(".html") else name
-                shutil.copyfile(self.root / "distribution/fixtures" / source_name, fixture / name)
-            self.assertGreater(consumers.validate_plain(fixture / "brand-kit", fixture), 0)
-            css = fixture / "brand-kit/tokens/tokens.css"
-            css.write_text(css.read_text() + '\n@import "https://example.invalid/font.css";')
-            with self.assertRaises(dist.DistributionError):
-                consumers.validate_plain(fixture / "brand-kit", fixture)
-
-    def test_rendered_fixture_links_require_logo_and_compiled_css(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fixture = Path(tmp)
+            package = fixture / "brand-kit"
             for path, content in self.blobs.items():
                 target = fixture / path
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -402,17 +387,26 @@ class DistributionTests(unittest.TestCase):
             for name in ("plain.html", "tailwind.html", "plain.css"):
                 source_name = name + ".in" if name.endswith(".html") else name
                 shutil.copyfile(self.root / "distribution/fixtures" / source_name, fixture / name)
-            self.assertGreater(consumers.validate_links(fixture, "plain.html"), 0)
-            with self.assertRaises(dist.DistributionError):
+
+            self.assertEqual(consumers.validate_plain(package, fixture), 3)
+            with self.assertRaisesRegex(dist.DistributionError, "missing or external file"):
                 consumers.validate_links(fixture, "tailwind.html")
-            # This tests link existence only; actual compilation is a separate check.
-            (fixture / "compiled.css").write_text("/* Synthetic link-existence fixture, not compilation evidence. */")
+            (fixture / "compiled.css").write_text("/* Synthetic link fixture. */")
             self.assertEqual(consumers.validate_links(fixture, "tailwind.html"), 2)
-            (fixture / "brand-kit/logo/wordmark.svg").unlink()
-            with self.assertRaises(dist.DistributionError):
-                consumers.validate_links(fixture, "plain.html")
+
+            css = package / "tokens/tokens.css"
+            original = css.read_bytes()
+            css.write_bytes(original + b'\n@import "https://example.invalid/font.css";')
+            with self.assertRaisesRegex(dist.DistributionError, "font/network requests"):
+                consumers.validate_plain(package, fixture)
+            css.write_bytes(original)
+            self.assertEqual(consumers.validate_plain(package, fixture), 3)
+
+            (package / "logo/wordmark.svg").unlink()
+            with self.assertRaisesRegex(dist.DistributionError, "missing or external file"):
+                consumers.validate_plain(package, fixture)
             (fixture / "tailwind.html").write_text("<link href='https://example.invalid/external.css'>")
-            with self.assertRaises(dist.DistributionError):
+            with self.assertRaisesRegex(dist.DistributionError, "missing or external file"):
                 consumers.validate_links(fixture, "tailwind.html")
 
     def test_removed_tokens_and_paths_need_breaking_migration(self):
