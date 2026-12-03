@@ -99,9 +99,6 @@ class GitFixture(Fixture):
 
 
 class GitTests(GitFixture):
-    def test_clean_git_fixture_passes(self):
-        self.assertEqual(check_inventory.check(self.tmp), [])
-
     def test_deleted_tracked_file_removed_from_inventory_fails(self):
         (self.tmp / "SPEC.md").unlink()
         self.entries = [e for e in self.entries if e["path"] != "SPEC.md"]
@@ -112,21 +109,24 @@ class GitTests(GitFixture):
         (self.tmp / "SPEC.md").unlink()
         self.assertIn("path does not exist", self.problems())
 
-    def test_untracked_notes_ignored_by_default(self):
-        (self.tmp / "notes.md").write_text("scratch\n")
-        self.assertEqual(check_inventory.check(self.tmp), [])
-        self.assertEqual(check_inventory.main(["--root", str(self.tmp)]), 0)
-
-    def test_untracked_notes_flagged_with_option(self):
-        (self.tmp / "notes.md").write_text("scratch\n")
-        self.assertIn("uncatalogued file: notes.md",
-                      "\n".join(check_inventory.check(self.tmp, include_untracked=True)))
-        self.assertEqual(check_inventory.main(["--root", str(self.tmp), "--include-untracked"]), 1)
-
-    def test_untracked_broken_link_ignored_by_default(self):
+    def test_notes_are_checked_after_opt_in_or_staging(self):
         (self.tmp / "notes.md").write_text("[x](nope.md)\n")
-        self.assertEqual(check_links.check(self.tmp)[0], [])
-        self.assertTrue(check_links.check(self.tmp, include_untracked=True)[0])
+        args = ["--root", str(self.tmp)]
+        checkers = ((check_inventory, "uncatalogued file: notes.md"),
+                    (check_links, "notes.md: broken local link 'nope.md'"))
+        for checker, expected in checkers:
+            with self.subTest(checker=checker.__name__):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(checker.main(args), 0)
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(checker.main([*args, "--include-untracked"]), 1)
+                self.assertIn(expected, output.getvalue())
+
+        subprocess.run(self.git + ["add", "notes.md"], check=True)
+        for checker, expected in checkers:
+            with self.subTest(staged=checker.__name__), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(checker.main(args), 1)
+                self.assertIn(expected, output.getvalue())
 
     def test_deleted_tracked_markdown_does_not_crash_links(self):
         (self.tmp / "SPEC.md").unlink()
