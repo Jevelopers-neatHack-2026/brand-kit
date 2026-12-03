@@ -208,15 +208,22 @@ class LinkTests(Fixture):
     def test_valid_links_pass(self):
         with (self.tmp / "SPEC.md").open("a", encoding="utf-8") as document:
             document.write("\n## Café\n")
+        (self.tmp / "brand mark.svg").write_text("<svg/>", encoding="utf-8")
         with (self.tmp / "README.md").open("a", encoding="utf-8") as document:
             document.write("\n[Section with an accent](SPEC.md#caf%C3%A9)\n")
+            document.write('[Inline](<brand mark.svg> "Mark") [Reference][asset]\n\n')
+            document.write('[asset]: <brand mark.svg> "Mark"\n')
         errors, ext, ok = check_links.check(self.tmp)
         self.assertEqual(errors, [])
+        self.assertEqual(ok, 5)
 
     def test_broken_local_link(self):
-        (self.tmp / "README.md").write_text("[x](docs/nope.md)\n")
+        (self.tmp / "README.md").write_text("[x](docs/nope.md) [mark](<missing logo.svg>)\n")
         errors, _, _ = check_links.check(self.tmp)
-        self.assertTrue(any("broken local link" in e for e in errors))
+        self.assertEqual(errors, [
+            "README.md: broken local link 'docs/nope.md'",
+            "README.md: broken local link 'missing logo.svg'",
+        ])
         self.assertEqual(check_links.main(["--root", str(self.tmp)]), 1)
 
     def test_missing_anchor(self):
@@ -225,15 +232,26 @@ class LinkTests(Fixture):
         self.assertTrue(any("missing anchor" in e for e in errors))
 
     def test_html_and_css_links(self):
-        (self.tmp / "index.html").write_text('<img src="gone.webp"><style>a{background:url(gone2.png)}</style>')
+        (self.tmp / "brand mark.svg").write_text("<svg/>", encoding="utf-8")
+        (self.tmp / "index.html").write_text(
+            '<img src="brand mark.svg" srcset="brand%20mark.svg 1x, gone3.png 2x">'
+            '<img src="gone.webp">'
+            '<style>a{background:url("brand mark.svg")} b{background:url(gone2.png)}</style>'
+        )
         errors, _, _ = check_links.check(self.tmp)
-        self.assertEqual(len([e for e in errors if "index.html" in e]), 2)
+        self.assertCountEqual(errors, [
+            "index.html: broken local link 'gone.webp'",
+            "index.html: broken local link 'gone2.png'",
+            "index.html: broken local link 'gone3.png'",
+        ])
 
     def test_external_not_verified_offline(self):
-        (self.tmp / "README.md").write_text("[x](https://example.invalid/a)\n")
+        (self.tmp / "README.md").write_text(
+            "[x](https://example.invalid/a) [mark](<https://example.invalid/brand mark.svg>)\n"
+        )
         errors, ext, _ = check_links.check(self.tmp)
         self.assertEqual(errors, [])
-        self.assertEqual(ext, {"https://example.invalid/a"})
+        self.assertEqual(ext, {"https://example.invalid/a", "https://example.invalid/brand%20mark.svg"})
 
     def test_code_blocks_ignored(self):
         (self.tmp / "README.md").write_text("```\n[x](nope.md)\n```\n`[y](nope2.md)`\n")
